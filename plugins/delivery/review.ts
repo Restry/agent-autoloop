@@ -640,7 +640,7 @@ export async function reviewDelivery(
   }
 
   const changed = scope(bare, main, head, config);
-  if (!changed.needsReview)
+  if (!changed.needsReview && !rewound)
     return current.rounds.length || current.unhandled.length ? unhandled(current) : { docsOnly: true };
 
   const agents = policy?.agents ?? config.review.agents;
@@ -690,8 +690,7 @@ export async function reviewDelivery(
       if (!sinceDiff || !sinceDiff.needsReview) {
         if (latestRound.claimedFixed.length < latestRound.actionable && !ownerConfirmed()) {
           return {
-            blocked:
-              "这个提交审查发现过高/中风险问题，修复后推新提交，或由可信账号写入放行状态后再交付。",
+            blocked: "这个提交审查发现过高/中风险问题，修复后推新提交，或由可信账号写入放行状态后再交付。",
           };
         }
         return [];

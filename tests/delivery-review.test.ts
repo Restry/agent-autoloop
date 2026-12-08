@@ -14,7 +14,14 @@
 // into a link is read as prose.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseReview, codexCommand, declaredAgent, depth, reviewDelivery, recheckEffort } from "../plugins/delivery/review.ts";
+import {
+  parseReview,
+  codexCommand,
+  declaredAgent,
+  depth,
+  reviewDelivery,
+  recheckEffort,
+} from "../plugins/delivery/review.ts";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
