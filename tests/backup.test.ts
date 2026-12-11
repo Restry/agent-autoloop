@@ -4,7 +4,7 @@
 // WAL included; a restore killed while copying leaves a home without its database, key or config; a database too broken to read
 // stops the restore that would replace it; an empty database is taken for a backup and put in place of a working home; a
 // restore runs while anything has the database open, a hub started some other way or between requests included; a restore runs
-// without being confirmed.
+// without being confirmed; a backup that fails halfway leaves its files behind, and a retry is refused as not empty.
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import {
@@ -116,6 +116,26 @@ test("a backup into an empty folder that's already there makes it private: it ho
   privateMode(target, 0o700);
 });
 
+test("a backup that fails halfway removes what it wrote, so the same folder can be tried again", async () => {
+  const broken = folder();
+  withWal(broken);
+  mkdirSync(join(broken, "config.json"));
+
+  const fresh = join(folder(), "snapshot");
+  await assert.rejects(backup(broken, fresh));
+  assert.ok(!existsSync(fresh), "a folder it made is gone");
+
+  const beforehand = folder();
+  await assert.rejects(backup(broken, beforehand));
+  assert.deepEqual(readdirSync(beforehand), [], "a folder that was there is left empty, as it was found");
+
+  rmSync(join(broken, "config.json"), { recursive: true });
+  for (const target of [fresh, beforehand]) {
+    const { files } = await backup(broken, target);
+    assert.ok(files.includes("hub.db") && files.includes("master.key"), files.join());
+  }
+});
+
 test("a restore keeps what it replaced, and the old WAL doesn't stay beside the new database", async () => {
   const source = folder();
   withWal(source);
@@ -214,7 +234,9 @@ test("a restore refuses while anything has the database open, and only then", as
        const db = new DatabaseSync(${JSON.stringify(join(target, "hub.db"))});
        db.exec("PRAGMA journal_mode=WAL; INSERT INTO facts VALUES (3);");
        console.log("open");
-       setInterval(() => {}, 1000);`,
+       // The callback keeps db reachable: a connection nothing refers to is closed when it is collected, and the
+       // database then has no holder at all.
+       setInterval(() => db, 1000);`,
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );

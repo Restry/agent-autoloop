@@ -150,6 +150,8 @@ function runView(run: Row, all: Reads["all"], tags: string[]) {
     stopping: run.cancel_at !== null,
     manual: Boolean(run.manual),
     events: all<Row>(EVENTS_OF_RUN, [run.id]),
+    // The list is capped for the page; how many there are is what a stopped round has to report.
+    eventCount: all<{ count: number }>("SELECT COUNT(*) AS count FROM run_events WHERE run_id = ?", [run.id])[0].count,
   };
 }
 
@@ -176,12 +178,6 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
   };
   const counts = all<Row>(COUNTS, [iso(dayStart(now, rules.timezone))]);
   const openCards = all<Row>("SELECT * FROM cards WHERE state = 'open' ORDER BY id DESC");
-  const lastDeliveries = new Map(
-    all<Row>(
-      "SELECT channel, card_id, tries, error, given_up FROM deliveries " +
-        "WHERE (channel, card_id) IN (SELECT channel, MAX(card_id) FROM deliveries GROUP BY channel)",
-    ).map((row) => [row.channel as string, row]),
-  );
   const recentCards = all<Row>("SELECT * FROM cards WHERE state <> 'open' ORDER BY id DESC LIMIT 20");
   const timers = before
     ? []
@@ -253,16 +249,20 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
       const shown = { id: name, name, source, agent: to, cron, every: describeCron(cron), next, where };
       return { ...shown, ...(model && { model }), ...(effort && { effort }) };
     }),
-    agents: Object.entries(rules.agents).map(([id, { name, use, worker, program }]) => {
+    agents: Object.entries(rules.agents).map(([id, { name, use, worker, program, fallback }]) => {
       const totals = tally(counts.filter((row) => row.agent === id));
       // Like a pause, one past its end is lifted at the next tick and already holds nothing.
       const limit = all<Row>("SELECT until, reason, since FROM limits WHERE agent = ?", [id])[0];
       const limited = limit && Date.parse(limit.until) > now ? limit : null;
-      return { id, name, use, worker, ...(program && { program }), ...presence(`worker:${worker}`), totals, limited };
+      const shown = { id, name, use, worker, ...(program && { program }), ...(fallback && { fallback }) };
+      return { ...shown, ...presence(`worker:${worker}`), totals, limited };
     }),
     channels: Object.entries(rules.channels).map(([id, { name }]) => {
       // Coming back says the channel's program runs, not that a card got through: the last one it was given says that.
-      const last = lastDeliveries.get(id);
+      const [last] = all<Row>(
+        "SELECT card_id, tries, error, given_up FROM deliveries WHERE channel = ? ORDER BY card_id DESC LIMIT 1",
+        [id],
+      );
       const lastFailure = last?.error
         ? {
             card: last.card_id as number,

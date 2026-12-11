@@ -19,8 +19,6 @@
 
 ## 六个词
 
-跨对象的状态、写入者与历史约束集中在[状态与转换](state-machines.md)。
-
 | 词       | 是什么                                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------------------------ |
 | **事件** | 发生了一件事：来源、编号、类型、对象、一句话、详情、回原处的链接。时间到了是事件，你点了卡片也是事件。                   |
@@ -113,7 +111,7 @@
 
 `title` 给按第一条消息起名的客户端用：写了就单独占提示词的第一行（Codex 插件在提示词前另加一段说明，不在第一行），同一事项的各轮名字一样，不同事项分得开。它要是字母或数字开头、不含空白的一个词：有的客户端只取第一个词；提示词作为参数交给 Agent 的命令行，对象不能打头，免得 `-` 或 `/` 开头的对象被当成选项或命令。占位符只认 `{id}` 和 `{subject}`。`subject` 只含校验过的字符，本来就进提示词；这一轮的事件对象不止一个，或者都没有对象（比如定时），占位符就留空。不写 `title` 的规则提示词和以前一样。
 
-同组规则的 `parallel` 是整组上限。还可以给单条规则设置 `maxActive`，限制该规则同时领取的轮数，各事项仍各自排队。给 `agents` 里的某个 Agent 设置 `maxActive`，则限制它跨所有规则同时领取的轮数。两个值都可省略，填写时用正整数。三个上限同时生效，调低后等已领取的轮次收尾再派新单。
+同组规则的 `parallel` 是整组上限。还可以给单条规则设置 `maxActive`，限制该规则同时领取的轮数，各事项仍各自排队。给 `agents` 里的某个 Agent 设置 `maxActive`，则限制它跨所有规则同时领取的轮数。两个值都可省略，填写时用正整数。三个上限同时生效，调低后等已领取的轮次收尾再派新单。给 Agent 写 `fallback`（另一个已登记的 Agent，不能是它自己），它用量到上限时活交给这个替补，见下文 `limitedUntil`。改了规则的 `group`，这条规则排队的、已领取的轮次和开着的卡片马上都归到新组：并发按新组算，下一轮照样能核对之前开着的卡片。
 
 不管写没写 `resume`，一轮要接的会话里如果还有别的轮次没结束，或者没了音信、可能还在跑，这一轮就开新会话，不让两个进程开同一个会话；回答和复查的内容照样带给它。
 
@@ -236,7 +234,7 @@ POST /v1/runs/12/result    Authorization: Bearer <token>   Result
 
 - 结果可以重放：响应丢了，同一个 token 再交一次同样的内容，得到同样的确认；内容不同返回 409。
 - `failed` 会重派，所以它只带 `notice`，其余的不生效；本人要停的这一轮交 `failed` 不再重派，`notice` 也不生效。
-- `limitedUntil` 只能和 `failed` 一起交，要带时区：这个 Agent 的用量到了上限（比如 Claude Code 订阅的 5 小时额度），这个时间前干不了活。中台到这个时间前不再把这个 Agent 的任何一轮派出去（所有用它的规则都算），这一轮也到这时才重派；排着的、等重试的和这期间新来的事件照常排队，不跳过，到点自动接着派。第一次碰到时发一张通知卡片，写明几点恢复；恢复时间相同的其他几轮（包括同一账号下的其他 Agent）再碰到不重复发，碰到更晚的时间才延长、换一张新的。恢复后卡片自动关掉。限制按 Agent 算（`rules.json` 的 `agents` 里的一项），几个 Agent 用同一个账号时各自碰到一次才停。本人手动运行（`run`）的一轮不受这个限制，用来提前试：它跑通（`done` 或 `nothing`）就解除，碰到上限的那几轮也马上接着派。早于现在、或比现在晚 8 天以上的时间不起作用（用量额度最长一周恢复，更远的多半是读错了），按普通的没跑成重派。老中台不认识这个字段，会拒收整份结果：中台和接单程序分开部署时先升中台。
+- `limitedUntil` 只能和 `failed` 一起交，要带时区：这个 Agent 的用量到了上限（比如 Claude Code 订阅的 5 小时额度），这个时间前干不了活。中台到这个时间前不再把这个 Agent 的任何一轮派出去（所有用它的规则都算），这一轮也到这时才重派；排着的、等重试的和这期间新来的事件照常排队，不跳过，到点自动接着派。第一次碰到时发一张通知卡片，写明几点恢复；恢复时间相同的其他几轮（包括同一账号下的其他 Agent）再碰到不重复发，碰到更晚的时间才延长、换一张新的。恢复后卡片自动关掉。限制按 Agent 算（`rules.json` 的 `agents` 里的一项），几个 Agent 用同一个账号时各自碰到一次才停。本人手动运行（`run`）的一轮不受这个限制，用来提前试：它跑通（`done` 或 `nothing`）就解除，碰到上限的那几轮也马上接着派。Agent 写了 `fallback` 时，受限期间用它的规则的活交给替补；替补也受限就接着往下找它的 `fallback`，每个 Agent 只看一次，全都受限才排着等最先恢复的那个。碰到上限的那一轮马上交给替补，不等重试间隔，这一次照常算一次没跑成。换 Agent 就开新会话：碰到上限前已经做了一部分的，替补从头核对；替补用它自己的 `access`、模型和程序。回答、复查叫起的一轮，只要原来那个 Agent 没受限就留在它的会话里；同一事项已经有一轮带着自己的会话在等重试的，回答和复查并进那一轮，跟着它走。`resume` 规则的新一轮跟着规则写的 Agent 走，上一轮是别的 Agent 做的就开新会话。受限期间才写上 `fallback` 的，排着等恢复的那几轮马上交给替补。规则写的 Agent 恢复后，新活回到它。写了替补时手动运行的一轮也先交给没受限的那个，全都受限才拿规则写的 Agent 试。替补要能在规则的 `cwd` 干活，通常放在同一台接单电脑上。早于现在、或比现在晚 8 天以上的时间不起作用（用量额度最长一周恢复，更远的多半是读错了），按普通的没跑成重派。老中台不认识这个字段，会拒收整份结果：中台和接单程序分开部署时先升中台。
 - 需要本人恢复连接、登录或身份验证时，用 `done` 结束本轮并交 `ask`，不交 `failed`。`done` 表示本轮结束，未完成的事项由卡片继续跟进，不代表网页已经验收。同一阻塞已有 `open` 卡片时不重复提问，不用 `later` 定时重试；`waiting` 里同一阻塞已有的复查用 `cancel` 取消。保留已完成业务，`about` 写清恢复后只做哪些剩余步骤。
 - `usage` 由接单程序上报本次执行的用量，包含这次执行的回执重写；每一项都可以没有：`input`、`output`、`cached` 是 Token 数，`cost` 是美元。`input` 是全部输入，包括从缓存读的和写进缓存的；`cached` 是其中从缓存读的部分，价格通常只有一小部分，所以单独列出。中台把同一轮各次执行的已报数值相加，重复提交不重复计费；没有上报的字段保持缺省，不当成零。`agent-autoloop status` 按完成时间汇总今天和最近 7 天已结束的轮次，没上报的轮数如实写出来。
 - 有的 Agent 只给会话累计值（Codex 的 Token、Claude Code 的费用）。接单程序减去这次启动前的累计值再上报，所以这里总是本次的量；没有记录的续接不报这几项，详见[插件说明](plugins.md#agent-插件)。
@@ -323,7 +321,9 @@ POST /v1/runs/12/cancel     {}
 
 `agent-autoloop status`、`answer`、`resolve`、`stop` 就是这几个请求。
 
-`agents` 里每一项多一个 `limited`：用量到上限、还没到恢复时间时是 `{ "until", "reason", "since" }`（`reason` 是 Agent 的原话），否则是 `null`。
+停掉一轮时，它名下已经记下的事件不会再派发，`replay` 也补不到（那些事件不是暂停跳过的）：`status` 在这一轮下面写明有几条（`runs[].eventCount`；因为规则删掉或改名停下的不写，那一轮的说明里已经讲了），`stop` 当场也说一句。要再做就用 `agent-autoloop run` 重新起一轮，这一轮的事件都是同一个事项的，命令里带上 `--subject`；重新起的一轮是一条新的 `run.manual` 事件，原来事件的正文不会带过去。正在跑的一轮要等接单程序确认停了才算停，之前它还可能照常交回结果，等 `status` 里显示停了再重新起。
+
+`agents` 里每一项多一个 `limited`：用量到上限、还没到恢复时间时是 `{ "until", "reason", "since" }`（`reason` 是 Agent 的原话），否则是 `null`。写了替补的还带 `fallback`：替补 Agent 的编号。
 
 `channels` 里的 `online` 只说明通道程序还在来领卡片，不说明卡片送到了：最近一张卡片没送到时，这个通道多一项 `lastFailure`（`card`、`tries`、通道报的 `error`，`givenUp` 表示试满了一小时、已经放弃；卡片在送到前被结掉也不会再发），送到了或还没发过就没有这一项，`agent-autoloop doctor` 照它提醒。
 
@@ -404,7 +404,7 @@ POST /v1/rules/巡检/run        { "subject": "#12", "reason": "看一眼" }    
 | 规则删掉或改名了                         | 还没领走的和之后没跑成的这一轮记为 `cancelled`，不再派发，发一张通知卡片；之后到期的复查也不再派发，同样发通知卡片，写明复查的开头；已经在跑的跑完照常收结果                                                                                                                                                                                                              |
 | 规则暂停了                               | 到点跳过、事件不接，都不积压；排队的留着；恢复后不自动补跑，定时的从下一个时刻照常跑；恢复时列出跳过的事件，用 `replay` 补跑，每条只补一次                                                                                                                                                                                                                                |
 | 暂停写了 `until`，中台到点时没开着       | 醒来就恢复，暂停期间的时刻不补                                                                                                                                                                                                                                                                                                                                            |
-| Agent 用量到上限                         | 插件交回 `limitedUntil` 时（内置的 Claude Code 插件会交），到这个时间前不再派活给这个 Agent，排着的和新来的都留着，到点自动接着派；发一张通知卡片写明几点恢复，只发一次，恢复后自动关掉；本人手动运行一轮可以提前试，跑通就解除                                                                                                                                           |
+| Agent 用量到上限                         | 插件交回 `limitedUntil` 时（内置的 Claude Code、Codex 插件会交），到这个时间前不再派活给这个 Agent，写了 `fallback` 的先交给替补，排着的和新来的都留着，到点自动接着派；发一张通知卡片写明几点恢复，只发一次，恢复后自动关掉；本人手动运行一轮可以提前试，跑通就解除                                                                                                      |
 | 规则文件被删、移走或读不到               | 旧规则继续跑，告诉你一次；放回去就接着用。从没载入过规则的新中台读不到就不启动                                                                                                                                                                                                                                                                                            |
 
 这是“至少一次”的系统：Agent 可能被叫两次，所以 Skill 里有副作用的动作要先核实当前状态。
@@ -456,17 +456,17 @@ Node 请求转换层只把 Node 的请求变成 Request；文件、SQLite 连接
 
 ### ACP 和 MCP
 
-`use: "acp"` 配合 `command: ["某个 ACP 程序", "启动参数"]` 使用 stdio ACP v1，ACP Agent 必须写 `command`，没写时这一轮算没跑成，原因里写着缺什么。桥接先初始化，再新建或接着旧会话：Agent 声明了 `loadSession` 就用 `session/load`，只声明 `sessionCapabilities.resume` 就用 `session/resume`。加载时重放的历史不算这一轮的回复，思考和工具输出不进回执。提示词发出去就算这一轮开始了，之后再断就留在原会话重派。接着旧会话时上一次可能已经干了一半，只有 Agent 明确拒绝这个会话（回了错误，或两种恢复都不支持）才开新会话；程序起不来、初始化出错、加载中途断了都留在原会话重派。会话正被别的程序打开（错误的 `data.reason` 是 `thread_active_writer`）也不算拒绝：这一轮算没跑成，原因是 Agent 自己的话，留在原会话过一会儿重派，连续第 3 次的卡片会带上这句话，告诉你要关掉什么。其他错误都算拒绝，不看错误码：官方 Codex 适配器对真不存在的会话回的是 -32603。只有 `end_turn` 且有最后一条文字消息才算完成：有 `messageId` 就按它分消息，没有时思考、工具调用和做完或失败的工具更新都算分界。一轮没完成时桥接马上交代原因，Agent 过 30 秒还不走就连同进程组一起停掉。消息只按换行分帧，读不懂的行算这一轮没跑成。会话编号交给中台保存。没有声明文件读写、终端或交互登录能力，Agent 用自己的工具；需要登录时先用它自己的命令行登录。
+`use: "acp"` 配合 `command: ["某个 ACP 程序", "启动参数"]` 使用 stdio ACP v1，ACP Agent 必须写 `command`，没写时这一轮算没跑成，原因里写着缺什么。桥接先初始化，再新建或接着旧会话：Agent 声明了 `loadSession` 就用 `session/load`，只声明 `sessionCapabilities.resume` 就用 `session/resume`。加载时重放的历史不算这一轮的回复，思考和工具输出不进回执。新建或接回会话后、发提示词前，Agent 列出了可选模型（`models.availableModels`）或 `configOptions` 里 `category` 为 `model`、`thought_level` 的选项时，桥接按这个 Agent 的 `model`、`effort` 选上：整串的模型编号用 `session/set_model`，选项里的值用 `session/set_config_option`。写了它没列出的，提示词不发出去，这一轮算没跑成，原因先列出可选的，最后写规则里的哪个名字不在其中；什么都没列出的 Agent 里这两项不生效。提示词发出去就算这一轮开始了，之后再断就留在原会话重派。接着旧会话时上一次可能已经干了一半，只有 Agent 明确拒绝这个会话（回了错误，或两种恢复都不支持）才开新会话；程序起不来、初始化出错、加载中途断了都留在原会话重派。会话正被别的程序打开（错误的 `data.reason` 是 `thread_active_writer`）也不算拒绝：这一轮算没跑成，原因是 Agent 自己的话，留在原会话过一会儿重派，连续第 3 次的卡片会带上这句话，告诉你要关掉什么。其他错误都算拒绝，不看错误码：官方 Codex 适配器对真不存在的会话回的是 -32603。只有 `end_turn` 且有最后一条文字消息才算完成：有 `messageId` 就按它分消息，没有时思考、工具调用和做完或失败的工具更新都算分界。一轮没完成时桥接马上交代原因，Agent 过 30 秒还不走就连同进程组一起停掉。消息只按换行分帧，读不懂的行算这一轮没跑成。会话编号交给中台保存。没有声明文件读写、终端或交互登录能力，Agent 用自己的工具；需要登录时先用它自己的命令行登录。
 
-权限只选一次性的选项：`read` 允许结构化的读和搜索，`edit` 再允许工作目录内的编辑（核对符号链接，经过找不到目标的链接算在目录外），`full` 允许其他操作。权限请求只带工具调用编号时，按这次调用之前说过的种类和路径判断，请求自己带的字段优先。未提供相应选项就取消。权限依赖 Agent 遵守 ACP，不提供额外的系统隔离；规范允许 Agent 不询问就执行，这种操作 `access` 拦不住，要用 Agent 自己的模式限制。官方 Codex 适配器给的拒绝选项（`reject_once`）只有 `cancel`，选了它整轮以 `stopReason: cancelled` 结束，算没跑成，由中台重派；`read`、`edit` 档下要跑命令的请求就是这样回来的，所以 Agent 非跑命令不可时，给 `full` 或用它自己的模式。`model`、`effort`、`tier` 不生效。核对依据：[初始化](https://agentclientprotocol.com/protocol/v1/initialization)、[会话](https://agentclientprotocol.com/protocol/v1/session-setup)、[工具权限](https://agentclientprotocol.com/protocol/v1/tool-calls)。
+权限只选一次性的选项：`read` 允许结构化的读和搜索，`edit` 再允许工作目录内的编辑（核对符号链接，经过找不到目标的链接算在目录外），`full` 允许其他操作。权限请求只带工具调用编号时，按这次调用之前说过的种类和路径判断，请求自己带的字段优先。未提供相应选项就取消。权限依赖 Agent 遵守 ACP，不提供额外的系统隔离；规范允许 Agent 不询问就执行，这种操作 `access` 拦不住，要用 Agent 自己的模式限制。官方 Codex 适配器给的拒绝选项（`reject_once`）只有 `cancel`，选了它整轮以 `stopReason: cancelled` 结束，算没跑成，由中台重派；`read`、`edit` 档下要跑命令的请求就是这样回来的，所以 Agent 非跑命令不可时，给 `full` 或用它自己的模式。`tier` 不生效。核对依据：[初始化](https://agentclientprotocol.com/protocol/v1/initialization)、[会话](https://agentclientprotocol.com/protocol/v1/session-setup)、[工具权限](https://agentclientprotocol.com/protocol/v1/tool-calls)。
 
-`agent-autoloop mcp` 提供 stdio MCP，固定支持 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 版，不支持 2026-07-28 的无握手协议。工具为 `status`、`why`、`answer`、`resolve`、`stop`、`emit`、`tell`、`pause`、`resume`、`replay`、`run`；`status` 可带 `before` 往前翻轮次；按本机已有的本人或来源密钥展示工具，`pause`、`resume`、`replay`、`run` 和命令行同名命令一样要本人密钥。除 `why` 外，工具声明对象输出 Schema，成功时在 `structuredContent` 返回对象，也在文本块保留同一份序列化 JSON，旧客户端可以照旧读取；`why` 返回事实数组，而 2025-11-25 的结构化结果只能是对象，所以仍只返回文本 JSON。它调用同样的 HTTP 接口，不直接改数据库；密钥留在本机 `config.json`。MCP 客户端把程序设为 `node`，参数设为引擎的绝对路径 `bin/agent-autoloop.ts` 和 `mcp`，环境里指定 `AGENT_AUTOLOOP_HOME`。标准输出只写 JSON-RPC。消息只按换行分帧；每个工具调用各自回复，慢调用不挡 `ping`。它不区分调用方，都按本人记录（`answer` 记成本人，`emit` 不带层数），不要配进接单程序启动的 CLI 的用户级配置，否则一轮能自己回答自己的卡片。
+`agent-autoloop mcp` 提供 stdio MCP，固定支持 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 版，不支持 2026-07-28 的无握手协议。工具为 `status`、`runs`、`why`、`answer`、`resolve`、`stop`、`emit`、`tell`、`pause`、`resume`、`replay`、`run`；`status` 可带 `before` 往前翻轮次，`runs` 列出做完的轮次，可带 `rule` 只看一条规则、`before` 接着上一页往前翻；按本机已有的本人或来源密钥展示工具，`pause`、`resume`、`replay`、`run` 和命令行同名命令一样要本人密钥。除 `why` 外，工具声明对象输出 Schema，成功时在 `structuredContent` 返回对象，也在文本块保留同一份序列化 JSON，旧客户端可以照旧读取；`why` 返回事实数组，而 2025-11-25 的结构化结果只能是对象，所以仍只返回文本 JSON。它调用同样的 HTTP 接口，不直接改数据库；密钥留在本机 `config.json`。MCP 客户端把程序设为 `node`，参数设为引擎的绝对路径 `bin/agent-autoloop.ts` 和 `mcp`，环境里指定 `AGENT_AUTOLOOP_HOME`。标准输出只写 JSON-RPC。消息只按换行分帧；每个工具调用各自回复，慢调用不挡 `ping`。它不区分调用方，都按本人记录（`answer` 记成本人，`emit` 不带层数），不要配进接单程序启动的 CLI 的用户级配置，否则一轮能自己回答自己的卡片。
 
 ### 通道模板与命令行示例
 
 Webhook 通道的 `config.json` 配置使用 `use: "webhook"`、`url` 和 `platform`，后者可选 `dingtalk`、`wecom`、`slack`、`discord`。不写 platform 时可用 `body` 自定义模板，字符串里的 `{text}` 替换为卡片内容。四个模板对照官方文档：[钉钉](https://open.dingtalk.com/document/orgapp/custom-bot-send-message-type)、[企微](https://developer.work.weixin.qq.com/document/path/91770)、[Slack](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)、[Discord](https://discord.com/developers/docs/resources/webhook#execute-webhook)。企微把普通网址显示为“打开链接”，把无选项通知的结案地址显示为“点击处理”，不再另列“1. 已处理”；卡片里写的链接标记和尖括号换成全角照字显示，不会被画成链接、标签或提及。钉钉和企微检查响应的 `errcode`，Slack 检查 `ok`；Discord 禁止文字触发提及。超过企微 2048 字节或 Discord 2000 字的卡片会报告失败，不截断问题或回答链接。Webhook 本身没有幂等保证，消息发送成功但报告丢失时可能重发。
 
-桌面通知 `desktop` 是新安装默认打开的通道：macOS 用 `osascript`，Linux 用 `notify-send`，Windows 用 PowerShell 的系统托盘通知。通知标题是“Agent 问你一个问题”，正文是卡片标题、“来源：<规则名>”（卡片带规则且标题不是规则名时）和“运行 agent-autoloop status 查看”；Unix 的文字通过 `--` 后的参数传入；Windows 把 JSON 数据编码后交给固定脚本解码，不把文字当 PowerShell 执行。没有图形会话时不调用通知程序，报告 `skipped-<卡片编号>`，不反复打扰；卡片仍可通过命令行查看和回答。有图形会话但通知命令不存在或失败时报告 `failed`，由中台安排重试。卡片更新只报告，不重复弹出。
+桌面通知 `desktop` 是新安装默认打开的通道：macOS 用 `osascript`，Linux 用 `notify-send`，Windows 用 PowerShell 的系统托盘通知。通知标题是“Agent 问你一个问题”，正文是卡片标题、“来源：<规则名>”（卡片带规则且标题不是规则名时）和“运行 agent-autoloop status 查看”；Unix 的文字通过 `--` 后的参数传入；Windows 把 JSON 数据编码后交给固定脚本解码，不把文字当 PowerShell 执行。没有图形会话时不调用通知程序，报告 `skipped-<卡片编号>`，不反复打扰；之后的新卡片发送前会再看一次，桌面出现了就照常通知；卡片仍可通过命令行查看和回答。有图形会话但通知命令不存在或失败时报告 `failed`，由中台安排重试。卡片更新只报告，不重复弹出。
 
 `examples/worker.sh` 和 `examples/channel.sh` 只用 shell 内置命令、curl、jq。设置 `AGENT_AUTOLOOP_URL`、`AGENT_AUTOLOOP_KEY` 后运行；`AGENT_AUTOLOOP_ONCE=1` 只领一次。接单示例交回 `AGENT_AUTOLOOP_RECEIPT` 中的 JSON，默认交回完成；通道示例把卡片输出到终端，再报告送达。它们是短任务示例，不适合长任务；长任务使用 `worker/` 的心跳、停止和恢复。`tests/examples.test.ts` 在通过协议一致性检查的临时中台上实际运行两个脚本，覆盖提问、送达、回答、继续和错误密钥。
 
@@ -496,10 +496,10 @@ Apple M5 Pro、24 GB、Node 24.21.0，用 `node scripts/history.ts 1000 10000 10
 
 ## 交付插件
 
-交付是 `plugins/delivery` 的普通 Agent 进程，内核不认识它。对外契约固定为：项目 `main` 上的 `ops/delivery.json`、四个标签（`deliver`、`deliver-attended`、`deliver-review`、`ask-owner`）、提交状态 `delivery`、审查状态（默认 `agent-review`，可由 `review.status` 或 `--review-status` 指定）、可信账号写入的来源声明 `delivery-agent/<PR 编号>` 与放行状态 `delivery-owner/<PR 编号>`，以及 Ship 复用 Action `plugins/delivery/action.yml`（项目固定到完整 40 位 SHA）。详细规则配置、参数与示例见[配置手册](../skills/agent-autoloop/SKILL.md#交付流水线)。
+交付是 `plugins/delivery` 的普通 Agent 进程，内核不认识它。对外契约固定为：项目 `main` 上的 `ops/delivery.json`、四个标签（`deliver`、`deliver-attended`、`deliver-review`、`ask-owner`）、提交状态 `delivery`、审查状态（默认 `agent-review`，可由 `review.status` 或 `--review-status` 指定）、可信账号写入的来源声明 `delivery-agent/<PR 编号>`，以及 Ship 复用 Action `plugins/delivery/action.yml`（项目固定到完整 40 位 SHA）。详细规则配置、参数与示例见[配置手册](../skills/agent-autoloop/SKILL.md#交付流水线)。
 
 - **信任边界**：配置与审查要点只从 `main` 读取；审查只把裸 Git 对象导出为只读无符号链接的纯文本快照（`changes.txt`、`main/`、`changed/`），绝不检出或运行 PR 代码、测试、配置或 hooks；审查看不到内容的章鱼合并直接拦截。
-- **审查策略与账本**：审查器输出高/中/低风险清单（无通过或拒绝权），由主开发负责人逐条填写「处理：」（未推新代码提交只写不改理由或连续两轮仍有高/中风险条目时，需由可信账号写入 `delivery-owner/<PR 编号>` 放行；声称已修须推新提交，发现全在 `internal` 内部文档时只删文档的推送也算修复）。高风险路径（`review.xhigh`）全量审查至少使用 `xhigh` 深度，普通路径一轮定案，高风险路径或 `deliver-review` 改了代码时在同会话做一次轻量复核。只删内部文档免审；新增内部文档正文进审查（`# 说明文字`），改类型或权限的内部文档按代码审。共用策略中 `review.xhigh`、分支回退或 `deliver-review` 覆盖免审（已在 `agents` 中配了非空列表的仍按其配置，免审或未列出的走 `default`）。
+- **审查策略与账本**：审查器输出高/中/低风险清单（无通过或拒绝权），由主开发负责人逐条填写「处理：」（全部明确不改可在原提交放行；声称已修须推新提交，发现全在 `internal` 内部文档时只删文档的推送也算修复）。普通路径一轮定案；高风险路径（`review.xhigh`）或 `deliver-review` 改了代码时在同会话做一次轻量复核。只删内部文档免审；新增内部文档正文进审查（`# 说明文字`），改类型或权限的内部文档按代码审。共用策略中 `review.xhigh`、分支回退或 `deliver-review` 覆盖免审（已在 `agents` 中配了非空列表的仍按其配置，免审或未列出的走 `default`）。
 - **检查、合并与发布**：完整检查只认当前提交最新一次 `pull_request` 工作流及全部必需 job 成功（草稿与 `skipped` 不算）；同仓库多 PR 并发审查和检查，仅最终同步与合并按仓库串行加锁；`check.follow_main: false` 允许后续 `main` 前进后直接合并已检提交；交付前已失败的检查自动重跑一次。发布范围对比健康版本到目标提交的完整差异，仅普通内部文档变化可跳过发布；健康接口默认仅允许 HTTPS（测试开关额外允许 `http://127.0.0.1`）。
 
 ## 版本与兼容

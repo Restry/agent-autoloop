@@ -1,14 +1,13 @@
 // Failure modes: a shared plan drops a repeated reviewer, a policy change reuses the old review, a retry rereviews an
-// unanswered commit, a forged description grants a review, an expanded deep-review path reuses an ordinary review, a
-// low-risk finding holds the change back or needs a 处理 line, an untrusted or unconfirmed 不改 decision on the same
-// commit slips through without a trusted delivery-owner status, an ordinary path triggers an unneeded second review, a
-// high-risk fix recheck starts a cold session instead of resuming the first round's session or leaks low-risk noise, two
-// actionable rounds bypass trusted owner sign-off, a clean rebase onto newer main triggers a third round while a genuine
-// rewind escapes re-review, a reviewer renamed by policy (or raised to xhigh by depth) reviews the whole branch again,
-// a final heading without a newline swallows the first review round, a pushed fix that only takes text out of an
-// internal document is refused as never pushed when the finding was on that document, or lets a finding on code through
-// as fixed, or rejects a prose finding whose internal-document path contains spaces, or reads the prose after a
-// document's name as part of its path.
+// unanswered commit, a forged description grants a review, an expanded high-risk path reuses a low-risk review, a
+// low-risk finding holds the change back or needs a 处理 line, a non-veto 不改 decision on the same commit is forced
+// into a dummy commit or second round, an ordinary path triggers an unneeded second review, a high-risk fix recheck
+// starts a cold session instead of resuming the first round's session or leaks low-risk noise, a clean rebase onto
+// newer main triggers a third round while a genuine rewind escapes re-review, a reviewer renamed by policy reviews the
+// whole branch again, a final heading without a newline swallows the first review round, or a pushed fix that only
+// takes text out of an internal document is refused as never pushed when the finding was on that document, or lets a
+// finding on code through as fixed, or rejects a prose finding whose internal-document path contains spaces, or
+// reads the prose after a document's name as part of its path.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -109,7 +108,7 @@ test("multi-line 处理 replies and whitespace tweaks keep the review proof vali
   assert.notEqual(ledger(tampered).rounds[0].digest, originalDigest);
 });
 
-test("ordinary paths finish in one round once the lead answers high/medium items with trusted sign-off or a new commit", async () => {
+test("ordinary paths finish in one round once the lead answers high/medium items, with or without a new commit", async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-autoloop-ledger-"));
   try {
     const repo = join(root, "repo");
@@ -161,14 +160,12 @@ console.log(JSON.stringify({findings}));
     };
     const original = pr.body;
     const states = new Map<string, any[]>();
-    let clock = 0;
-    const at = () => new Date(1_700_000_000_000 + ++clock * 1000).toISOString();
     const run = (verifyOnly = false, cfg = config) =>
       reviewDelivery(repo, join(root, "snapshot"), main, pr, cfg, {
         api: async (path, body, method) => {
           if (path.startsWith("statuses/")) {
             const sha = path.slice("statuses/".length);
-            states.set(sha, [{ ...body, creator: { id: 1 }, created_at: at() }, ...(states.get(sha) ?? [])]);
+            states.set(sha, [{ ...body, creator: { id: 1 } }, ...(states.get(sha) ?? [])]);
             return {};
           }
           assert.equal(path, "pulls/7");
@@ -211,19 +208,8 @@ console.log(JSON.stringify({findings}));
     assert.match(((await run()) as { blocked: string }).blocked, /第 1、2 条还没有写处理决定/);
     assert.equal(rounds().length, 1);
 
-    // Waiving both items with 不改 on the SAME commit requires a trusted delivery-owner sign-off.
+    // Non-veto: answering both items with 不改 on the SAME commit lets delivery proceed directly without a dummy commit.
     pr.body = pr.body.replace(/处理：$/m, "处理：不改，已核实为既定行为").replace(/处理：$/m, "处理：不改，已有刷新");
-    assert.match(((await run(true)) as { blocked: string }).blocked, /可信账号写入放行状态/);
-    const sameHead = pr.head.sha;
-    states.set(sameHead, [
-      { context: "delivery-owner/7", state: "success", description: "放行", creator: { id: 2 }, created_at: at() },
-      ...(states.get(sameHead) ?? []),
-    ]);
-    assert.match(((await run(true)) as { blocked: string }).blocked, /可信账号写入放行状态/);
-    states.set(sameHead, [
-      { context: "delivery-owner/7", state: "success", description: "放行", creator: { id: 1 }, created_at: at() },
-      ...(states.get(sameHead) ?? []),
-    ]);
     assert.deepEqual(await run(true), []);
     assert.deepEqual(await run(), []);
     assert.equal(rounds().length, 1);
@@ -238,7 +224,7 @@ console.log(JSON.stringify({findings}));
   }
 });
 
-test("high-risk paths run one same-session lightweight recheck on code fixes, require trusted sign-off after two actionable rounds, and survive a forward rebase onto main", async () => {
+test("high-risk paths run one same-session lightweight recheck on code fixes, ignore 不改 without code changes, and survive a forward rebase onto main", async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-autoloop-highrisk-"));
   try {
     const repo = join(root, "repo");
@@ -299,15 +285,13 @@ console.log(JSON.stringify({findings}));
     });
     const pr = { number: 9, head: { sha: commit("auth/login.ts", "bad auth\n") }, labels: [], body: "" };
     const states = new Map<string, any[]>();
-    let clock = 0;
-    const at = () => new Date(1_700_000_000_000 + ++clock * 1000).toISOString();
     let currentMain = main1;
     const run = (verifyOnly = false) =>
       reviewDelivery(repo, join(root, "snapshot"), currentMain, pr, config, {
         api: async (path, body, method) => {
           if (path.startsWith("statuses/")) {
             const sha = path.slice("statuses/".length);
-            states.set(sha, [{ ...body, creator: { id: 1 }, created_at: at() }, ...(states.get(sha) ?? [])]);
+            states.set(sha, [{ ...body, creator: { id: 1 } }, ...(states.get(sha) ?? [])]);
             return {};
           }
           if (method === "PATCH") pr.body = body.body;
@@ -320,9 +304,8 @@ console.log(JSON.stringify({findings}));
         sessionDir: sessions,
       });
 
-    // Round 1 on high-risk path runs at >= xhigh (depth) and persists session id and stable snapshot dir.
+    // Round 1 on high-risk path persists session id and stable snapshot dir.
     assert.equal(((await run()) as unknown[]).length, 1);
-    assert.match(pr.body, /第 1 轮（[^）]+，xhigh，审到 /);
     const saved = readReviewSession("example/app", 9, "1", sessions);
     assert.equal(saved?.sessionId, sid);
     assert.equal(rounds()[0].resume, null);
@@ -347,23 +330,20 @@ console.log(JSON.stringify({findings}));
     git("reset", "-q", "--hard", beforeDocsPush);
     pr.head.sha = beforeDocsPush;
 
-    // Answering 不改 with no new code commit passes only once a trusted account records delivery-owner/9.
+    // Answering 不改 with no new code commit passes immediately (no veto, no Round 2).
     pr.body = afterRound1.replace(/处理：$/m, "处理：不改，已确认内部接口");
-    assert.match(((await run(true)) as { blocked: string }).blocked, /可信账号写入放行状态/);
-    const round1Head = pr.head.sha;
-    states.set(round1Head, [
-      { context: "delivery-owner/9", state: "success", description: "放行", creator: { id: 1 }, created_at: at() },
-      ...(states.get(round1Head) ?? []),
-    ]);
     assert.deepEqual(await run(true), []);
     assert.deepEqual(await run(), []);
     assert.equal(rounds().length, 1);
 
     // Pushing a code fix triggers ONE same-session lightweight recheck (medium effort, low findings filtered out).
-    // When Round 2 still finds actionable issues, it hands off to trusted delivery-owner sign-off.
     pr.head.sha = commit("auth/login.ts", "still bad\n");
     assert.deepEqual(await run(true), { changed: true });
-    assert.match(((await run()) as { blocked: string }).blocked, /两轮.*负责人/);
+    const recheckFindings = (await run()) as { level: string }[];
+    assert.deepEqual(
+      recheckFindings.map((f) => f.level),
+      ["medium"],
+    );
     assert.equal(rounds().length, 2);
     assert.equal(rounds()[1].resume, sid, "Round 2 resumes the Round 1 session");
     assert.equal(rounds()[1].dir, rounds()[0].dir, "Round 2 reuses the same snapshot directory");
@@ -372,13 +352,12 @@ console.log(JSON.stringify({findings}));
     assert.doesNotMatch(pr.body, /不应出现的低风险/, "recheck drops leaked low-risk items");
     assert.match(pr.body, /复核清单已出，不再进行下一轮审查/);
 
-    // Two actionable rounds still require a trusted delivery-owner decision written after Round 2's proof.
+    // Genuine rewind to an earlier commit before Round 2 still forces a full re-review.
     const secondHead = pr.head.sha;
     pr.body = pr.body.replace(/处理：$/m, "处理：已修");
-    assert.match(((await run(true)) as { blocked: string }).blocked, /两轮.*负责人/);
-
-    // Genuine rewind to an earlier commit before Round 2's decision resets to a full review.
     pr.head.sha = execFileSync("git", ["rev-parse", `${secondHead}~1`], { cwd: repo, encoding: "utf8" }).trim();
+    assert.deepEqual(await run(true), { changed: true });
+    pr.head.sha = currentMain;
     assert.deepEqual(await run(true), { changed: true });
     pr.head.sha = secondHead;
 
@@ -389,16 +368,10 @@ console.log(JSON.stringify({findings}));
     pr.head.sha = commit("auth/login.ts", "rewritten from scratch\n");
     assert.deepEqual(await run(true), { changed: true });
 
-    // A clean forward rebase onto a newer main does NOT reset the completed recheck into a 3rd round;
-    // once a trusted account writes delivery-owner/9 after Round 2, delivery proceeds cleanly.
+    // A clean forward rebase onto a newer main does NOT reset the completed recheck into a 3rd round.
     git("switch", "-q", "feat");
     git("rebase", "-q", "main");
     pr.head.sha = commit("auth/login.ts", "clean final fix\n");
-    assert.match(((await run(true)) as { blocked: string }).blocked, /两轮.*负责人/);
-    states.set(pr.head.sha, [
-      { context: "delivery-owner/9", state: "success", description: "放行", creator: { id: 1 }, created_at: at() },
-      ...(states.get(pr.head.sha) ?? []),
-    ]);
     assert.deepEqual(await run(true), []);
     assert.deepEqual(await run(), []);
     assert.equal(rounds().length, 2);
@@ -553,25 +526,34 @@ console.log(JSON.stringify({findings}));
     assert.match(rounds()[1].diff, /second/);
     assert.doesNotMatch(rounds()[1].diff, /first/);
     assert.doesNotMatch(rounds()[1].prompt, /轻量复核/);
-    // A new depth reviews the whole branch afresh, and still includes the finding the last round left.
+    // A new reviewer reviews the whole branch afresh, and still includes the finding the last round left.
     pr.body = pr.body.replace("处理：", "处理：改了");
     pr.head.sha = commit("third.txt", "third\n");
-    const expandedDepth = { ...config, review: { ...config.review, xhigh: ["feature.txt"] } };
-    assert.deepEqual(await run(true, expandedDepth), { changed: true });
-    await run(false, expandedDepth);
+    const another = { ...config, review: { ...config.review, command: [...config.review.command!, "another"] } };
+    assert.deepEqual(await run(true, another), { changed: true });
+    await run(false, another);
     assert.match(rounds()[2].diff, /first/);
     assert.match(rounds()[2].prompt, /登录没校验/);
-    assert.match(pr.body, /第 3 轮（[^\n]+，xhigh，审到 /);
+    assert.match(pr.body, /第 3 轮（[^\n]+，审到 /);
+    // A path the project always reviews does not change the depth when command/effort stays the same.
+    const always = { ...another, review: { ...another.review, xhigh: ["feature.txt"] } };
+    assert.notDeepEqual(await run(true, always), { changed: true });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
+test("a reviewer that names no model runs the one its round is credited with", () => {
+  const argv = codexCommand("/tmp/snapshot/output.json", "high");
+  const ran = argv[argv.indexOf("-m") + 1]!;
+  const plain = [{ name: "codex" }];
+  const round = { signature: reviewSignature(plain), effort: "high" };
+  assert.equal(round.signature, `codex/${ran}`, "the round records the model that ran");
+  assert.ok(reviewCovers(round, plain, ["high"]));
+});
 test("a round keeps its credit when the same model reviewed at the same depth, whatever the policy named it", () => {
   const deep = { name: "codex-deep", model: "gpt-6.2-sol", effort: "xhigh" };
   const plain = { name: "codex", model: "gpt-6.2-sol", effort: "high" };
-  // An agent's deep reviewer, then nobody declared: the default reviewer raised to xhigh by a deep-review path.
-  assert.ok(reviewCovers({ signature: "codex-deep/gpt-6.2-sol@xhigh", effort: "xhigh" }, [plain], ["xhigh"]));
   assert.ok(reviewCovers({ signature: "codex/gpt-6.2-sol@xhigh", effort: "xhigh" }, [deep], ["xhigh"]));
   assert.ok(reviewCovers({ signature: "codex/gpt-6.2-sol", effort: "xhigh" }, [deep], ["xhigh"]));
   assert.ok(!reviewCovers({ signature: "codex/gpt-6.2-sol", effort: "high" }, [plain], ["xhigh"]));

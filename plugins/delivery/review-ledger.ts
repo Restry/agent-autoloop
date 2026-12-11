@@ -140,15 +140,10 @@ export const recheckDone = (current: ReturnType<typeof ledger>) =>
   current.rounds.some((round) => round.kind === "recheck") ||
   (current.rounds.length >= 2 && current.rounds.slice(-2).every((round) => round.actionable > 0));
 
-/** Two rounds in a row left actionable findings: the second checked the first's fixes and still found some. */
-export const stalled = (current: ReturnType<typeof ledger>) =>
-  current.rounds.length >= 2 && current.rounds.slice(-2).every((round) => round.actionable > 0);
-
-export const OWNER = "已经审了两轮仍有高/中风险问题，不再自动审第三轮，交给负责人定";
 const LEAD_DECIDES =
   "审查器只列风险清单、不作通过或拒绝裁决：请负责人逐条核实高、中风险条目，在每条下方写明修法或不改理由后再交付。";
 const RECHECK_DONE =
-  "复核清单已出，不再进行下一轮审查：请负责人逐条核实，修好或在每条下方写明不改理由，并由可信账号确认放行后再交付。";
+  "复核清单已出，不再进行下一轮审查：请负责人逐条核实，修好或在每条下方写明不改理由后重交即可进入检查与合并。";
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -169,15 +164,7 @@ export function renderRound(
   const actionable = [...high, ...medium];
   return [
     `${header}高风险 ${high.length} 条，中风险 ${medium.length} 条，低风险 ${low.length} 条。`,
-    ...(actionable.length
-      ? [
-          `\n${
-            options.recheck || current.rounds.at(-1)?.actionable
-              ? `${RECHECK_DONE}放行时由可信账号在提交上写 \`delivery-owner/<PR 编号>\` 状态后重交。`
-              : LEAD_DECIDES
-          }`,
-        ]
-      : []),
+    ...(actionable.length ? [`\n${options.recheck ? RECHECK_DONE : LEAD_DECIDES}`] : []),
     ...actionable.map(({ level, title, how, text }, index) => {
       const tag = level === "high" ? "高" : "中";
       const body = `怎么发生：${how}\n${text}`

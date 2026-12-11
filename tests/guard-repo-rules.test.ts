@@ -5,8 +5,8 @@
 // a test file omits its opening failure-mode comment; a non-ASCII PowerShell script drops its UTF-8 BOM; a Markdown
 // relative link or heading anchor breaks; a recipe directory is omitted from tests or user docs; a doc executed by tests
 // is skipped as docs-only in scripts/ci-scope.sh; a competing root agent-rule file is added beside AGENTS.md;
-// AGENTS.md re-adds eager full-protocol preloading; a doc path cited in production code/scripts/workflows goes missing;
-// or docs/protocol.md drops a public anchor cited by external OSS docs.
+// an archived internal spec is reintroduced; AGENTS.md re-adds eager full-protocol preloading; a doc path cited in
+// production code/scripts/workflows goes missing; or docs/protocol.md drops a public anchor cited by external OSS docs.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
@@ -255,7 +255,12 @@ test("no competing root agent-rule files exist beside AGENTS.md", () => {
   }
 });
 
-test("AGENTS.md does not eagerly preload large reference specs", () => {
+test("archived internal docs are not reintroduced and AGENTS.md does not eagerly preload large reference specs", () => {
+  assert.equal(
+    existsSync(join(ROOT, "docs", "state-machines.md")),
+    false,
+    "docs/state-machines.md was retired and archived; keep state invariants in code and tests",
+  );
   const agents = readFileSync(join(ROOT, "AGENTS.md"), "utf8");
   assert.doesNotMatch(
     agents,

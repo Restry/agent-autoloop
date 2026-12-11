@@ -8,7 +8,7 @@ import { AGENT, git, matches, PLAIN_FILE_MODES, type Reviewer, type Settings } f
 import { inTheApp } from "../codex/agent.ts";
 import { findProgram, tail } from "../../worker/agents.ts";
 import { reviewCovers, reviewSignature, selectReview, type SharedPolicy } from "./review-policy.ts";
-import { ledger, OWNER, recheckDone, renderRound, stalled } from "./review-ledger.ts";
+import { ledger, recheckDone, renderRound } from "./review-ledger.ts";
 import {
   clearReviewSlot,
   prepareSnapshotDir,
@@ -79,11 +79,6 @@ export function codexCommand(
   return ["exec", ...(options.ephemeral !== false ? ["--ephemeral"] : []), "--sandbox", "read-only", ...common, "-"];
 }
 
-const BELOW_XHIGH = ["none", "minimal", "low", "medium", "high"];
-/** The depth a review runs at: the reviewer's own, and no less than xhigh on a path the project reviews in depth. */
-export const depth = (configured = "high", inDepth: boolean) =>
-  inDepth && BELOW_XHIGH.includes(configured) ? "xhigh" : configured;
-
 /** The parent a clean sync with main left the branch's work on. A merge that changed anything, or of another branch, is the author's. */
 function beforeSync(bare: string, main: string, head: string) {
   const show = [
@@ -136,9 +131,6 @@ export function declaredAgent(
   return AGENT.test(agent) ? agent : null;
 }
 
-/** The owner's word on a change two rounds of review couldn't settle, recorded by a trusted account. */
-export const ownerContext = (number: number) => `delivery-owner/${number}`;
-
 const OCTOPUS = {
   title: "这个 PR 含章鱼合并，审查看不到它带来的改动",
   text: "一次合并三个及以上分支的提交，内容进不了审查。改成普通的两两合并后重新交付。",
@@ -190,7 +182,7 @@ function scope(bare: string, main: string, head: string, config: Settings, since
 }
 
 /** Tests get a light read: whether they test what they claim to. A project's guard tests, and anything on a path it
- * reviews in depth or in its workflows, are read like code. */
+ * always reviews or in its workflows, are read like code. */
 const isTest = (path: string, config: Settings) =>
   !/(^|\/)guard-[^/]*$/.test(path) &&
   !path.startsWith(".github/") &&
@@ -306,7 +298,7 @@ const SHARED_RULES =
   "每条都写清在这个项目现在的用法下它怎么发生，说不出触发路径的不报，不报代码风格。" +
   "同一类问题合并成一条，写清这一类是什么，并列出改动里所有同类的位置。\n" +
   "changes.txt 里「# 测试」一节只看测试是不是真在测它声称测的东西，不逐行挑问题，不因普通测试代码报高风险；" +
-  "文件名以 guard- 开头的测试（项目的守卫）、深审路径和工作流里的测试放在「# 正式代码」一节，照常审。\n\n";
+  "文件名以 guard- 开头的测试（项目的守卫）、必审路径和工作流里的测试放在「# 正式代码」一节，照常审。\n\n";
 
 /** Goes with a change that touches the project's internal documents: what added prose is held to. */
 const PROSE_RULES =
@@ -611,10 +603,9 @@ export async function reviewDelivery(
   const current = ledger(pr.body);
   const latestRound = current.rounds.at(-1);
   const headProofs = trustedProofs(options, pr.number, head);
-  let proof: any;
   if (latestRound) {
     const proofs = latestRound.head === head ? headProofs : trustedProofs(options, pr.number, latestRound.head);
-    proof = proofs.get(proofContext(pr.number, latestRound));
+    const proof = proofs.get(proofContext(pr.number, latestRound));
     const matchesDigest = proof?.description === latestRound.digest || proof?.description === latestRound.legacyDigest;
     if (!matchesDigest || !["pending", "success"].includes(proof.state)) return restore;
     if (proof.state === "pending") await writeProof(options, pr.number, latestRound, "success");
@@ -622,27 +613,16 @@ export async function reviewDelivery(
   for (const [context, proof] of headProofs) {
     if (proof.state === "success" && Number(context.split("/").at(-1)) > (latestRound?.number ?? 0)) return restore;
   }
-  const trusted = policy?.trusted_submitters ?? config.review.trusted;
-  const ownerConfirmed = () => {
-    if (!latestRound || !proof) return false;
-    const decision = declared(bare, main, head, ownerContext(pr.number), trusted, statuses);
-    return Boolean(decision && Date.parse(decision.created_at) > Date.parse(proof.created_at));
-  };
 
   const history = latestRound ? classifyHistory(bare, main, latestRound.head, head) : "none";
   const rewound = history === "rewound";
   const rebased = history === "rebased";
 
-  if (latestRound && stalled(current) && !rewound) {
-    // Only a decision made after the second round's findings were recorded by a trusted account can settle them.
-    if (ownerConfirmed()) return unhandled(current);
-    return { blocked: owner(latestRound) };
-  }
-
   const changed = scope(bare, main, head, config);
   if (!changed.needsReview && !rewound)
     return current.rounds.length || current.unhandled.length ? unhandled(current) : { docsOnly: true };
 
+  const trusted = policy?.trusted_submitters ?? config.review.trusted;
   const agents = policy?.agents ?? config.review.agents;
   const agent = Object.keys(agents).length ? declaredAgent(bare, main, head, pr.number, trusted, statuses) : null;
   const reviewOnlyLabel = pr.labels.some((label: any) => label.name === "deliver-review");
@@ -653,7 +633,7 @@ export async function reviewDelivery(
   if (!reviewers.length) return current.unhandled.length ? unhandled(current) : { exempt: agent! };
 
   const signature = reviewSignature(reviewers);
-  const efforts = reviewers.map((reviewer) => depth(reviewer.effort, highRisk));
+  const efforts = reviewers.map((reviewer) => reviewer.effort ?? "high");
   const lastFull = [...current.rounds].reverse().find((round) => round.kind === "review");
   const policyCovered = !rewound && !!lastFull && reviewCovers(lastFull, reviewers, efforts);
 
@@ -686,20 +666,13 @@ export async function reviewDelivery(
             `请先推送修复提交后再交付；如果决定不改，请把对应“处理：”明确写为“不改，原因……”。`,
         };
       }
-      // Without a new code commit resolving them, waiving Round 1 findings requires a trusted delivery-owner decision.
-      if (!sinceDiff || !sinceDiff.needsReview) {
-        if (latestRound.claimedFixed.length < latestRound.actionable && !ownerConfirmed()) {
-          return {
-            blocked: "这个提交审查发现过高/中风险问题，修复后推新提交，或由可信账号写入放行状态后再交付。",
-          };
-        }
+      // Every high/medium finding has been explicitly answered by the lead developer.
+      // Reviewer has no veto: if no new code was pushed, or this is an ordinary path, or the single high-risk fix
+      // recheck already ran, proceed directly to checks & merge.
+      if (!sinceDiff || !sinceDiff.needsReview || recheckDone(current) || (!highRisk && !reviewOnlyLabel)) {
         return [];
       }
-      // Ordinary paths finish in one round once a new commit is pushed and all items are answered.
-      // High-risk paths (or explicit --review) run one lightweight same-session recheck on code fixes.
-      if (recheckDone(current) || (!highRisk && !reviewOnlyLabel)) {
-        return [];
-      }
+      // High-risk path (or explicit --review) with new code fixes after Round 1: run one lightweight same-session recheck.
       isRecheck = true;
       outstanding = sinceDiff;
       runEfforts = efforts.map(recheckEffort);
@@ -713,6 +686,7 @@ export async function reviewDelivery(
     // Policy/reviewer upgraded or branch rewound: fresh full review with prior actionable findings in context.
     promptCheck = { recheck: false, record: latestRound.text, since: false };
   }
+
   if (verifyOnly) return { changed: true };
 
   await onReview?.();
@@ -767,11 +741,5 @@ export async function reviewDelivery(
   }
   await writeProof(options, pr.number, round, "success");
   const actionable = found.filter(isActionable);
-  if (actionable.length && latestRound?.actionable) return { blocked: owner(round) };
   return actionable.length ? actionable : unhandled(latestLedger);
-}
-
-function owner(round: Round) {
-  // The owner reads this in a notice: what to decide, not how to record it (the review record says that).
-  return `${OWNER}（第 ${round.number} 轮）。请一句话定：放行，还是照审查意见改。`;
 }

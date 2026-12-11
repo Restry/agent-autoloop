@@ -295,9 +295,27 @@ export function systemUnit() {
   return spawnSync("systemctl", ["is-active", "--quiet", label()], { stdio: "ignore" }).status === 0 ? label() : null;
 }
 
+/** A system-level unit running this, and no service of ours: installing one beside it would start a second hub. */
+export function leftToSystem() {
+  const name = systemUnit();
+  return name && !serviceRunning()
+    ? `这台电脑用的是系统级服务，运行 systemctl restart ${name} 才会用上新版。`
+    : undefined;
+}
+
 /** New code counts once what's running starts again. What can't be restarted from here is said back, for the owner. */
 export function restartService() {
   if (serviceRunning()) return void installService();
-  const name = systemUnit();
-  return name ? `这台电脑用的是系统级服务，运行 systemctl restart ${name} 才会用上新版。` : undefined;
+  const system = leftToSystem();
+  if (system) return system;
+  if (runningUp() !== null) return notFromService();
+}
+
+/** What a hub no service started needs to run new code. */
+export function notFromService(windows = process.platform === "win32") {
+  const manual = "先结束正在运行的 agent-autoloop up，再重新运行 agent-autoloop up 才会用上新版。";
+  // One the Startup folder brought up comes back by itself on new code once it's ended; running up again isn't needed.
+  return windows
+    ? `中台不是登录任务拉起的：用「启动」文件夹的，结束 ${path.join(HOME, "up.pid")} 里记着的进程，十秒后会自动用新代码拉起；手动启动的，${manual}`
+    : `中台是手动启动的；${manual}`;
 }
